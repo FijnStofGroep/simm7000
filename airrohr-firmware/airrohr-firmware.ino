@@ -161,11 +161,11 @@
  * RAM:     [=====     ]  46.9% (used 38400 bytes from 81920 bytes)     *
  * PROGRAM: [=======   ]  65.7% (used 686393 bytes from 1044464 bytes)  *
  *                                                                      *
- * latest build 2026-08-12											    *
+ * latest build 2026-11-28											    *
  * PLATFORM: Espressif 8266 (3.0.1) > NodeMCU 1.0 (ESP-12E Module)		*
  * HARDWARE: ESP8266 160MHz, 80KB RAM, 4MB Flash						*
- * RAM:     [=====     ]  47.2% (used 38628 bytes from 81920 bytes)		*
- * PROGRAM: [======    ]  66.8% (used 69807 bytes from 1044464 bytes)	*
+ * RAM:     [=====     ]  47.3% (used 38764 bytes from 81920 bytes)		*
+ * PROGRAM: [======    ]  67.4% (used 703517 bytes from 1044464 bytes)	*
  ************************************************************************/
 
 // VS: Convert Arduino file to C++ manually.
@@ -180,7 +180,7 @@
  #define SOFTWARE_VERSION_STR "FWL_LTE-2026-01-B13"
 #else
 // Production version:
- #define SOFTWARE_VERSION_STR "FWL_LTE-2026-08-P4"
+ #define SOFTWARE_VERSION_STR "FWL_LTE-2026-11-P5"
 #endif
 
 String SOFTWARE_VERSION(SOFTWARE_VERSION_STR);
@@ -244,8 +244,7 @@ String SOFTWARE_VERSION(SOFTWARE_VERSION_STR);
 #include <StreamString.h>
 #include <DallasTemperature.h>
 #include <SparkFun_SCD30_Arduino_Library.h>
-#include <SensirionI2CSen5x.h>
-#include <TinyGPS++.h>					//  Arduino library for parsing NMEA data streams provided by GPS modules. 
+#include <TinyGPS++.h>					//  Arduino library for parsing NMEA data streams provided by GPS modules. (new: 10-10-2026)
 
 // local/modified header files.
 #include "./bmx280_i2c.h"
@@ -258,6 +257,7 @@ String SOFTWARE_VERSION(SOFTWARE_VERSION_STR);
 #include "select_lang_html.h"
 #include "./NextPM.h"
 #include "BitArray.h"
+#include "./Sensirion_Interface.h"		// SEN5X/SEN65 sensor library for SEN5X/SEN65 sensor (PM, RH & TMP, VOC, NOx)
 
 #if defined(ESP8266)
 // BK-SIM70XX source code + header files located in ".\lib" folder.
@@ -329,7 +329,7 @@ namespace cfg
 	bool npm_fulltime = NPM_FULLTIME;
 	unsigned npm_heater_mode = NPM_HEATER_MODE::NONE;
 	bool ips_read = IPS_READ;
-	bool sen5x_read = SEN5X_READ;
+	unsigned sen5x_read = SENSIRION_MODEL::SEN55;	// SEN55/SEN65 sensor (PM, RH & TMP, VOC, NOx)
 	bool sen5x_on = SEN5X_ON;
 	char sen5x_sym_pm[LEN_SEN5X_SYM] = SEN5X_SYM_PM;
 	char sen5x_sym_th[LEN_SEN5X_SYM] = SEN5X_SYM_TH;
@@ -402,7 +402,7 @@ namespace cfg
 	char pwd_custom[LEN_CFG_PASSWORD] = PWD_CUSTOM;
 
 #if defined(ESP8266)
-	/*	MQTT  */
+	// *** MQTT Broker ***
 	char mqtt_server[LEN_HOST_CUSTOM];
 	unsigned mqtt_port = MQTT_PORT;
 	char mqtt_user[LEN_USER_INFLUX] = MQTT_USER;
@@ -412,6 +412,13 @@ namespace cfg
 	char mqtt_token[LEN_MQTT_TOKEN] = MQTT_TOKEN;
 
 #endif
+
+	/// @brief : 
+	/// @return : true = sensirion sensor modelselected, false = sensirion not selected.
+	bool IsSen5x_read()
+	{
+		return sen5x_read > SENSIRION_MODEL::NONE;
+	}
 
 	// init: set default values to options.
 	void initNonTrivials(const char *id)
@@ -596,15 +603,14 @@ unsigned char SEN5X_type[6];
  #define USE_PRODUCT_INFO
 #endif
 
-SensirionI2CSen5x sen5x;
+// Sensirion Sensor library for SEN5X / SEN6X (PM, RH & TMP, VOC, NOx)
+ISensirionSensor *m_sensirionSensor = nullptr; // Interface pointer => SEN5X- or SEN65 sensor library. 
 
 /*****************************************************************
  * Tera NextPM declaration                                       *
  *****************************************************************/
-//NPM_HEATER_MODE NPM_Heater_Mode;	=> 	NPM_Heater_Mode = NPM_HEATER_MODE::ON;
-
-//  Get enum "NPM_HEATER_MODE" name:
-String NPM_HEATER_MODE_NAME[NPM_HEATER_MODE::Count] = { "None", "Off", "On", "Auto", "Control" };
+// Get enum "NPM_HEATER_MODE" name:
+// call NPM_HEATER_MODE_NAME[NPM_HEATER_MODE];
 
 /*****************************************************************
  * SCD30 declaration                                             *
@@ -622,7 +628,7 @@ TinyGPSPlus gps;
  * Bitarray format:  bit23 ---> bit0                                  *
  *--------------------------------------------------------------------*
  * Bit: | 0  | 1  | 2  | 3  | 4  | 5  | 6  | 7  | 8  | 9  | 10 | 11 | *
- * Flag:| N05| NC1| N25| NC4| N10| TPS| NOX| VOC| lon| lat|hght|time| *
+ * Flag:| N05| NC1| N25| NC4| N10| TS | NOX| VOC| lon| lat|hght|time| *
  *                                                 |---- GPS -----|   *
  *--------------------------------------------------------------------*
  * Bit: | 12 | 13 | 14 | 15 | 16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | *
@@ -1122,9 +1128,9 @@ static String IPS_version_date()
 
 
 /*****************************************************************
- * read SEN5X sensor serial and firmware date                    *
+ * print SENXX sensor Product Name and module version.           *
  *****************************************************************/
-void printModuleVersions() 
+void printSensirionSensorModuleVersions() 
 {
     uint16_t error;
     char errorMessage[256];
@@ -1132,7 +1138,7 @@ void printModuleVersions()
     unsigned char productName[32];
     uint8_t productNameSize = 32;
 
-    error = sen5x.getProductName(productName, productNameSize);
+    error = m_sensirionSensor->getProductName(productName, productNameSize);
 
     if (error) 
 	{
@@ -1157,9 +1163,9 @@ void printModuleVersions()
     uint8_t protocolMajor;
     uint8_t protocolMinor;
 
-    error = sen5x.getVersion(firmwareMajor, firmwareMinor, firmwareDebug,
-                             hardwareMajor, hardwareMinor, protocolMajor,
-                             protocolMinor);
+    error = m_sensirionSensor->getVersion(firmwareMajor, firmwareMinor, firmwareDebug,
+										  hardwareMajor, hardwareMinor, protocolMajor,
+										  protocolMinor);
     if (error) 
 	{
         Debug.print(F("Error trying to execute getVersion(): "));
@@ -1181,14 +1187,17 @@ void printModuleVersions()
     }
 }
 
-void printSerialNumber() 
+/*****************************************************************
+ * print SENXX sensor serial number.				             *
+ *****************************************************************/
+void printSensirionSensorSerialNumber() 
 {
     uint16_t error;
     char errorMessage[256];
     unsigned char serialNumber[32];
     uint8_t serialNumberSize = 32;
 
-    error = sen5x.getSerialNumber(serialNumber, serialNumberSize);
+    error = m_sensirionSensor->getSerialNumber(serialNumber, serialNumberSize);
 
     if (error) 
 	{
@@ -1371,6 +1380,7 @@ static void readConfigBase(bool oldconfig)
                         debug_outln_info(F("Cfg Password setting: "), String(c.cfg_val.as_str)); // or String(_password)
 
 #endif
+
                         break;
                     }
 #endif
@@ -1614,6 +1624,7 @@ static void readConfigS700xx(bool oldconfig)
 //                         debug_outln_info(F("Cfg Password setting: "), String(c.cfg_val.as_str)); // or String(_password)
 
 // #endif
+//
 //                         break;
 //                     }
 // #endif
@@ -2451,11 +2462,13 @@ static void webserver_config_send_body_get(String &page_content)
 
 	page_content = tmpl(FPSTR(WEB_DIV_PANEL), String(3));       // tab blad 3
 
-	add_form_checkbox_sensor(Config_sen5x_read, FPSTR(INTL_SEN5X));
+	//add_form_checkbox_sensor(Config_sen5x_read, FPSTR(INTL_SEN5X));
+	page_content += form_select_SensorModel();								// select: NONE or SEN5X or SEN65, PM
+	page_content += FPSTR(WEB_BR_LF_B);
 	page_content += FPSTR(WEB_NBSP_NBSP);
 	add_form_checkbox_sensor(Config_sen5x_on, FPSTR(INTL_SEN5X_ON));
-	page_content += FPSTR(TABLE_TAG_OPEN);
 
+	page_content += FPSTR(TABLE_TAG_OPEN);
 	page_content += form_select_mode_SEN5PM();
 	page_content += form_select_mode_SEN5TH();
 
@@ -2544,23 +2557,31 @@ static void webserver_config_send_body_get(String &page_content)
         add_form_checkbox(Config_send2fsapp, FPSTR(WEB_FEINSTAUB_APP));
         add_form_checkbox(Config_send2aircms, FPSTR(WEB_AIRCMS));
         add_form_checkbox(Config_send2sensemap, FPSTR(WEB_OPENSENSEMAP));
+
         page_content += FPSTR(TABLE_TAG_OPEN);
         add_form_input(page_content, Config_senseboxid, F("senseBox&nbsp;ID"), LEN_SENSEBOXID - 1);
+		page_content += FPSTR(TABLE_TAG_CLOSE_BR);
 
-		add_form_input(page_content, Config_osem_senseboxid, F("API_senseBox&nbsp;ID"), LEN_SENSEBOXID - 1);
-		add_form_input(page_content, Config_osem_device_api_key, F("openSenseMap&nbsp;device&nbsp;API&nbsp;key"), LEN_OSEM_DEVICE_API_KEY - 1);
-		add_form_input(page_content, Config_osem_alternate_host, F("openSenseMap&nbsp;alternative&nbsp;host&nbsp;url"), LEN_OSEM_ALTERNATE_HOST - 1);
-
+		page_content += FPSTR(TABLE_TAG_OPEN);
+		page_content += FPSTR("OpenSenseMap:");
+		// add_form_input(page_content, Config_osem_senseboxid,     F("API_senseBox&nbsp;ID"), 						       LEN_SENSEBOXID - 1);
+		// add_form_input(page_content, Config_osem_device_api_key, F("openSenseMap&nbsp;device&nbsp;API&nbsp;key"),       LEN_OSEM_DEVICE_API_KEY - 1);
+		// add_form_input(page_content, Config_osem_alternate_host, F("openSenseMap&nbsp;alternative&nbsp;host&nbsp;url"), LEN_OSEM_ALTERNATE_HOST - 1);
+		// larger input box.
+		add_form_input(page_content, Config_osem_senseboxid,     F("API&nbsp;ID"),   LEN_OSEM_SENSEBOXID - 1);
+		add_form_input(page_content, Config_osem_device_api_key, F("API&nbsp;key"),  LEN_OSEM_DEVICE_API_KEY - 1);
+		add_form_input(page_content, Config_osem_alternate_host, F("Host&nbsp;Url"), LEN_OSEM_ALTERNATE_HOST - 1);
+		page_content += FPSTR(TABLE_TAG_CLOSE_BR);
         server.sendContent(page_content);
-        page_content = FPSTR(TABLE_TAG_CLOSE_BR);
-        page_content += FPSTR(BR_TAG);
+       
+        page_content = FPSTR(BR_TAG);
         page_content += F("<hr/>");
         page_content += form_checkbox(Config_send2custom, FPSTR(INTL_SEND_TO_OWN_API), false);
         page_content += FPSTR(WEB_NBSP_NBSP_BRACE);
         page_content += form_checkbox(Config_ssl_custom, FPSTR(WEB_HTTPS), false);
         page_content += FPSTR(WEB_BRACE_BR);
-
         server.sendContent(page_content);
+
         page_content = FPSTR(TABLE_TAG_OPEN);
         add_form_input(page_content, Config_host_custom, FPSTR(INTL_SERVER), LEN_HOST_CUSTOM - 1);
         add_form_input(page_content, Config_url_custom, FPSTR(INTL_PATH), LEN_URL_CUSTOM - 1);
@@ -2581,22 +2602,25 @@ static void webserver_config_send_body_get(String &page_content)
 	page_content += FPSTR(BR_TAG);
 	
 	page_content += FPSTR(TABLE_TAG_OPEN);
+	page_content += FPSTR(WEB_BR_LF_B);						// bold display
+	page_content += FPSTR("MQTT server:");
+	page_content += FPSTR(WEB_B_BR);
 	add_form_input(page_content, Config_mqtt_server, FPSTR(INTL_SERVER), LEN_HOST_CUSTOM - 1);
-	add_form_input(page_content, Config_mqtt_topic, FPSTR(INTL_TOPIC), LEN_URL_CUSTOM - 1);
 	add_form_input(page_content, Config_mqtt_port, FPSTR(INTL_PORT), MAX_PORT_DIGITS);
+	add_form_input(page_content, Config_mqtt_topic, FPSTR(INTL_TOPIC), LEN_URL_CUSTOM - 1);
 	add_form_input(page_content, Config_mqtt_user, FPSTR(INTL_USER), LEN_USER_CUSTOM - 1);
 	add_form_input(page_content, Config_mqtt_pwd, FPSTR(INTL_PASSWORD), LEN_CFG_PASSWORD - 1);
-	//page_content += FPSTR(TABLE_TAG_CLOSE_BR);
-	//page_content += FPSTR(TABLE_TAG_OPEN);
-	add_form_input(page_content, Config_mqtt_mask, FPSTR(INTL_MASK), LEN_MQTT_MASK - 1);
-	server.sendContent(page_content);
-	// page_content = F("<tr><td>&nbsp;</td><td style='font-size:13px'>MQTT filter LTE - No filter = 0 - LTE 7936(default)  <a href='https://github.com/FijnStofGroep/simm7000/tree/master' target='_blank' rel='noreferrer' style='color:#000'>"
-	//					" See instruction from Github </a></td></tr>");
-	page_content = FPSTR(INTL_MASK_INFO);
 	page_content += FPSTR(TABLE_TAG_CLOSE_BR);
+
+	//page_content += FPSTR(WEB_BR_LF_B);
+	page_content += FPSTR(TABLE_TAG_OPEN);
+	add_form_input(page_content, Config_mqtt_mask, FPSTR(INTL_MASK), LEN_MQTT_MASK - 1);
+	page_content += FPSTR(TABLE_TAG_CLOSE_BR);
+	server.sendContent(page_content);
+
+	page_content = FPSTR(INTL_MASK_INFO);
 	page_content += FPSTR(BR_TAG);
 	page_content += F("<hr/>");
-
 	server.sendContent(page_content);
 	// End MQTT
 
@@ -3196,65 +3220,25 @@ static void webserver_values()
 		page_content += FPSTR(EMPTY_ROW);
 	}
 
-	if (cfg::sen5x_read)
+	if (cfg::IsSen5x_read())
 	{
-		// if (memcmp(SEN5X_type, SENSOR_SEN50, 6) == 0)
-		// {
-		// 	add_table_pm_value(FPSTR(SENSORS_SEN50), FPSTR(WEB_PM1), last_value_SEN5X_P0);
-		// 	add_table_pm_value(FPSTR(SENSORS_SEN50), FPSTR(WEB_PM25), last_value_SEN5X_P2);
-		// 	add_table_pm_value(FPSTR(SENSORS_SEN50), FPSTR(WEB_PM4), last_value_SEN5X_P4);
-		// 	add_table_pm_value(FPSTR(SENSORS_SEN50), FPSTR(WEB_PM10), last_value_SEN5X_P1);
-		// 	add_table_nc_value(FPSTR(SENSORS_SEN50), FPSTR(WEB_NC0k5), last_value_SEN5X_N05);
-		// 	add_table_nc_value(FPSTR(SENSORS_SEN50), FPSTR(WEB_NC1k0), last_value_SEN5X_N1);
-		// 	add_table_nc_value(FPSTR(SENSORS_SEN50), FPSTR(WEB_NC2k5), last_value_SEN5X_N25);
-		// 	add_table_nc_value(FPSTR(SENSORS_SEN50), FPSTR(WEB_NC4k0), last_value_SEN5X_N4);
-		// 	add_table_nc_value(FPSTR(SENSORS_SEN50), FPSTR(WEB_NC10), last_value_SEN5X_N10);
-		// 	add_table_value(FPSTR(SENSORS_SEN50), FPSTR(WEB_TPS), check_display_value(last_value_SEN5X_TS, -1, 1, 0), "µm");
-		// 	page_content += FPSTR(EMPTY_ROW);
-		// }
-
-		// if (memcmp(SEN5X_type, SENSOR_SEN54, 6) == 0)
-		// {
-		// 	add_table_pm_value(FPSTR(SENSORS_SEN54), FPSTR(WEB_PM1), last_value_SEN5X_P0);
-		// 	add_table_pm_value(FPSTR(SENSORS_SEN54), FPSTR(WEB_PM25), last_value_SEN5X_P2);
-		// 	add_table_pm_value(FPSTR(SENSORS_SEN54), FPSTR(WEB_PM4), last_value_SEN5X_P4);
-		// 	add_table_pm_value(FPSTR(SENSORS_SEN54), FPSTR(WEB_PM10), last_value_SEN5X_P1);
-		// 	add_table_nc_value(FPSTR(SENSORS_SEN54), FPSTR(WEB_NC0k5), last_value_SEN5X_N05);
-		// 	add_table_nc_value(FPSTR(SENSORS_SEN54), FPSTR(WEB_NC1k0), last_value_SEN5X_N1);
-		// 	add_table_nc_value(FPSTR(SENSORS_SEN54), FPSTR(WEB_NC2k5), last_value_SEN5X_N25);
-		// 	add_table_nc_value(FPSTR(SENSORS_SEN54), FPSTR(WEB_NC4k0), last_value_SEN5X_N4);
-		// 	add_table_nc_value(FPSTR(SENSORS_SEN54), FPSTR(WEB_NC10), last_value_SEN5X_N10);
-		// 	add_table_value(FPSTR(SENSORS_SEN54), FPSTR(WEB_TPS), check_display_value(last_value_SEN5X_TS, -1, 1, 0), "µm");
-		// 	page_content += FPSTR(EMPTY_ROW);
-		// 	add_table_t_value(FPSTR(SENSORS_SEN54), FPSTR(INTL_TEMPERATURE), last_value_SEN5X_T);
-		// 	add_table_h_value(FPSTR(SENSORS_SEN54), FPSTR(INTL_HUMIDITY), last_value_SEN5X_H);
-		// 	page_content += FPSTR(EMPTY_ROW);
-		// 	add_table_value(FPSTR(SENSORS_SEN54), FPSTR(INTL_VOC), check_display_value(last_value_SEN5X_VOC, -1.0, 2, 0), "(index)");
-		// 	page_content += FPSTR(EMPTY_ROW);
-		// }
-
-		if (memcmp(SEN5X_type, SENSOR_SEN55, 6) == 0)
-		{
-			add_table_pm_value(FPSTR(SENSORS_SEN55), FPSTR(WEB_PM1), last_value_SEN5X_P0);
-			add_table_pm_value(FPSTR(SENSORS_SEN55), FPSTR(WEB_PM25), last_value_SEN5X_P2);
-			add_table_pm_value(FPSTR(SENSORS_SEN55), FPSTR(WEB_PM4), last_value_SEN5X_P4);
-			add_table_pm_value(FPSTR(SENSORS_SEN55), FPSTR(WEB_PM10), last_value_SEN5X_P1);
-			add_table_nc_value(FPSTR(SENSORS_SEN55), FPSTR(WEB_NC0k5), last_value_SEN5X_N05);
-			add_table_nc_value(FPSTR(SENSORS_SEN55), FPSTR(WEB_NC1k0), last_value_SEN5X_N1);
-			add_table_nc_value(FPSTR(SENSORS_SEN55), FPSTR(WEB_NC2k5), last_value_SEN5X_N25);
-			add_table_nc_value(FPSTR(SENSORS_SEN55), FPSTR(WEB_NC4k0), last_value_SEN5X_N4);
-			add_table_nc_value(FPSTR(SENSORS_SEN55), FPSTR(WEB_NC10), last_value_SEN5X_N10);
-			add_table_value(FPSTR(SENSORS_SEN55), FPSTR(WEB_TPS), check_display_value(last_value_SEN5X_TS, -1, 1, 0), "µm");
-
-			page_content += FPSTR(EMPTY_ROW);
-			add_table_t_value(FPSTR(SENSORS_SEN55), FPSTR(INTL_TEMPERATURE), last_value_SEN5X_T);
-			add_table_h_value(FPSTR(SENSORS_SEN55), FPSTR(INTL_HUMIDITY), last_value_SEN5X_H);
-
-			page_content += FPSTR(EMPTY_ROW);
-			add_table_value(FPSTR(SENSORS_SEN55), FPSTR(INTL_VOC), check_display_value(last_value_SEN5X_VOC, -1.0, 2, 0), "(index)");
-			add_table_value(FPSTR(SENSORS_SEN55), FPSTR(INTL_NOX), check_display_value(last_value_SEN5X_NOX, -1.0, 2, 0), "ppm");
-			page_content += FPSTR(EMPTY_ROW);
-		}
+		add_table_pm_value(FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read]).c_str()), FPSTR(WEB_PM1), last_value_SEN5X_P0);
+		add_table_pm_value(FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read]).c_str()), FPSTR(WEB_PM25), last_value_SEN5X_P2);
+		add_table_pm_value(FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read]).c_str()), FPSTR(WEB_PM4), last_value_SEN5X_P4);
+		add_table_pm_value(FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read]).c_str()), FPSTR(WEB_PM10), last_value_SEN5X_P1);
+		add_table_nc_value(FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read]).c_str()), FPSTR(WEB_NC0k5), last_value_SEN5X_N05);
+		add_table_nc_value(FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read]).c_str()), FPSTR(WEB_NC1k0), last_value_SEN5X_N1);
+		add_table_nc_value(FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read]).c_str()), FPSTR(WEB_NC2k5), last_value_SEN5X_N25);
+		add_table_nc_value(FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read]).c_str()), FPSTR(WEB_NC4k0), last_value_SEN5X_N4);
+		add_table_nc_value(FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read]).c_str()), FPSTR(WEB_NC10), last_value_SEN5X_N10);
+		add_table_value(FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read]).c_str()), FPSTR(WEB_TPS), check_display_value(last_value_SEN5X_TS, -1, 1, 0), "µm");
+		page_content += FPSTR(EMPTY_ROW);
+		add_table_t_value(FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read]).c_str()), FPSTR(INTL_TEMPERATURE), last_value_SEN5X_T);
+		add_table_h_value(FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read]).c_str()), FPSTR(INTL_HUMIDITY), last_value_SEN5X_H);
+		page_content += FPSTR(EMPTY_ROW);
+		add_table_value(FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read]).c_str()), FPSTR(INTL_VOC), check_display_value(last_value_SEN5X_VOC, -1.0, 2, 0), "(index)");
+		add_table_value(FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read]).c_str()), FPSTR(INTL_NOX), check_display_value(last_value_SEN5X_NOX, -1.0, 2, 0), "ppm");
+		page_content += FPSTR(EMPTY_ROW);
 	}
 
 	if (cfg::sps30_read)
@@ -3476,6 +3460,9 @@ static void webserver_status()
 																																																  			 : F("OFF"))));
 	}
 
+	server.sendContent(page_content);
+	page_content = emptyString;
+
 	if (cfg::scd30_read)
 	{// set data for webpage section SCD-30
 
@@ -3521,31 +3508,25 @@ static void webserver_status()
 		//add_table_row_from_value(page_content, F("CO₂ offset"), String( settingVal) + String(" ppm"));
 	}
 
-	if (cfg::sen5x_read)
+	if (cfg::IsSen5x_read())
     { // Display Sen5x settings.
         page_content += FPSTR(EMPTY_ROW);
 
-        // if (memcmp(SEN5X_type, SENSOR_SEN54, 6) == 0)
-        // {
-        // 	//String manufacturer = F("Sensirion ") + String(SENSORS_SEN54);
-        // 	add_table_row_from_value(page_content, FPSTR((String(MANUFACTURER) + String(SENSORS_SEN54)).c_str()), emptyString);
-        // }
-        // else
-        //{
-        // String manufacturer = F("Sensirion ") + String(SENSORS_SEN55);
-        add_table_row_from_value(page_content, FPSTR((String(MANUFACTURER) + String(SENSORS_SEN55)).c_str()), emptyString);
-        //}
+		add_table_row_from_value(page_content, FPSTR( (String(MANUFACTURER) + SENSIRION::SENSIRION_NAME[cfg::sen5x_read]).c_str() ), emptyString);
 
         if (!is_Sen5x_init_failed)
 		{
 			float offsetTemp;
-			sen5x.getTemperatureOffsetSimple(offsetTemp);
+			m_sensirionSensor->getTemperatureOffsetSimple(offsetTemp);
 			versionHtml = F("Temperature offset: ");
 			versionHtml += String(offsetTemp, 1) + String("°C");
 			versionHtml += String(BR_TAG);
 			versionHtml += FPSTR(INTL_SEN5X_ON);
 			versionHtml += cfg::sen5x_on == true ? F(": Enabled") : F(": Disabled");
-			// versionHtml += String( BR_TAG);
+			versionHtml += String(BR_TAG);
+			versionHtml += F("SC: Pin ID: ");
+			versionHtml += cfg::sen5x_pin16 == true ? String(SEN5X_PM_API_PIN) : String(SPS30_API_PIN);
+			//versionHtml += String( BR_TAG);
 
 			add_table_row_from_value( page_content, FPSTR(emptyString.c_str()), versionHtml);
 		}
@@ -3622,20 +3603,11 @@ static void webserver_status()
 		add_table_row_from_value(page_content, FPSTR(SENSORS_IPS), String(IPS_error_count));
 	}
 
-	if (cfg::sen5x_read)
+	if (cfg::IsSen5x_read())
 	{// display SEN5x reading Errors.
-		// if(memcmp(SEN5X_type, SENSOR_SEN50,6) == 0)
-		// {
-		// 	add_table_row_from_value(page_content, FPSTR(SENSORS_SEN50), String(SEN5X_read_error_counter));
-		// }
-		// else if (memcmp(SEN5X_type, SENSOR_SEN54, 6) == 0)
-		// {
-		// 	add_table_row_from_value(page_content, FPSTR(SENSORS_SEN54), String(SEN5X_read_error_counter));
-		// }
-		// else 
-		if (memcmp(SEN5X_type, SENSOR_SEN55, 6) == 0)
+		//if (memcmp(SEN5X_type, SENSOR_SEN55, 6) == 0)
 		{
-			add_table_row_from_value(page_content, FPSTR(SENSORS_SEN55), String(SEN5X_read_error_counter));
+			add_table_row_from_value(page_content, FPSTR(SEN5X_type), String(SEN5X_read_error_counter));
 		}
 	}
 
@@ -3854,6 +3826,20 @@ static void webserver_data_json()
 	else
 	{
 		s1 = last_data_string;
+
+		if (cfg::IsSen5x_read() && !is_Sen5x_init_failed)
+		{
+			s1.replace("SEN5X", SENSOR_SEN55);		// replace temp/hummidity/NOx Sensor Type Name.
+
+			// s1.remove(s1.length() - 2); 		// remove "]}"
+			// s1 += ',';
+			// Add VOC index to sensor data.json string.
+			// add_Value2Json(s1, FPSTR((String(SENSORS_SEN55) + F("_NOx")).c_str()), FPSTR(DBG_TXT_NOX), last_value_SEN5X_NOX);
+			//add_Value2Json(s1, FPSTR((String(SENSORS_SEN55) + F("_VOC")).c_str()), FPSTR(DBG_TXT_VOC), last_value_SEN5X_VOC);
+			// s1.remove(s1.length() - 1); 		// remove ','
+			// s1 += "]}";						// set JSON end chars.
+		}
+
 		age = msSince(starttime);
 		
 		if (age > cfg::sending_intervall_ms)
@@ -3875,7 +3861,10 @@ static void webserver_data_json()
 static void webserver_metrics_endpoint()
 {
 	debug_outln_info(F("ws: /metrics"));
+	
 	RESERVE_STRING(page_content, XLARGE_STR);
+	RESERVE_STRING(data_sensemap, LARGE_STR);
+
 	page_content = F("software_version{version=\"" SOFTWARE_VERSION_STR "\",$i} 1\nuptime_ms{$i} $u\nsending_intervall_ms{$i} $s\nnumber_of_measurements{$i} $c\n");
 	String id(F("node=\"" SENSOR_BASENAME));
 	id += esp_chipid;
@@ -3886,7 +3875,22 @@ static void webserver_metrics_endpoint()
 	page_content.replace("$c", String(count_sends));
 	DynamicJsonDocument json2data(JSON_BUFFER_SIZE);
 
-	DeserializationError err = deserializeJson(json2data, last_data_string);
+	data_sensemap = last_data_string;
+
+	if (cfg::IsSen5x_read() && !is_Sen5x_init_failed)
+	{
+		data_sensemap.replace("SEN5X", SENSOR_SEN55);		// replace temp/hummidity/NOx Sensor Type Name.
+
+		// data_sensemap.remove(data_sensemap.length() - 2); 	// remove "]}"
+		// data_sensemap += ',';
+		// Add VOC index to sensor page_content string.
+		// add_Value2Json(s1, FPSTR((String(SENSORS_SEN55) + F("_NOx")).c_str()), FPSTR(DBG_TXT_NOX), last_value_SEN5X_NOX);
+		// add_Value2Json(data_sensemap, FPSTR((String(SENSORS_SEN55) + F("_VOC")).c_str()), FPSTR(DBG_TXT_VOC), last_value_SEN5X_VOC);
+		// data_sensemap.remove(data_sensemap.length() - 1);	// remove ','
+		// data_sensemap += "]}";								// set JSON end chars.
+	}
+
+	DeserializationError err = deserializeJson(json2data, data_sensemap);
 
 	if (!err)
 	{
@@ -4010,11 +4014,11 @@ static void setup_webserver()
 /// @brief
 ///
 ///	Set Up connection to a MQTT broker.
-///	like Mosquitto.
+///	like Mosquitto, etc....
 ///
 /// @param host 
 /// @param port 
-static void setup_mqtt_broker(const char *host, const int port)
+static void setup_mqtt_broker(const char *host, const int port, const char *user, const char *pwd, const char *topic)
 {
 #if defined(ESP8266)
 	if ( !mqtt_client.connected())
@@ -4023,7 +4027,7 @@ static void setup_mqtt_broker(const char *host, const int port)
 
 		// ++ Set-Up Topic header for MQTT Broker
         RESERVE_STRING(_header, MED_STR);
-		_header = String(cfg::mqtt_topic) + "/" + String(mqtt_client_id);
+		_header = String(topic) + "/" + String(mqtt_client_id);
 		strcpy(mqtt_header, _header.c_str());
 
 		_header += "/" + String(mqtt_lwt);
@@ -4035,7 +4039,7 @@ static void setup_mqtt_broker(const char *host, const int port)
 
 		String mess_off = INTL_OFFLINE;
 
-		if (mqtt_client.connect(mqtt_client_id, cfg::mqtt_user, cfg::mqtt_pwd, mqtt_lwt_header, 1, true, mess_off.c_str(), true))
+		if (mqtt_client.connect(mqtt_client_id, user, pwd, mqtt_lwt_header, 1, true, mess_off.c_str(), true))
 		{
 			// Set keep Alive setKeepAlive() default 15 seconds
 			// cfg::sending_intervall_ms delen door 1000 * 2 = eepalive
@@ -4275,7 +4279,7 @@ static void wifi_AP_Config()
 	debug_outln_info(FPSTR(DBG_TXT_SEP));
 	debug_outln_info_bool(F("PPD: "), cfg::ppd_read);
 	debug_outln_info_bool(F("SDS: "), cfg::sds_read);
-	debug_outln_info_bool(F("SEN5X: "), cfg::sen5x_read);
+	debug_outln_info_bool(F("SEN5X: "), cfg::IsSen5x_read());
 	debug_outln_info_bool(F("PMS: "), cfg::pms_read);
 	debug_outln_info_bool(F("HPM: "), cfg::hpm_read);
 	debug_outln_info_bool(F("SPS30: "), cfg::sps30_read);
@@ -4289,7 +4293,7 @@ static void wifi_AP_Config()
 	debug_outln_info_bool(F("SCD30: "), cfg::scd30_read);
 	debug_outln_info_bool(F("SHT3X: "), cfg::sht3x_read);			// SEN3X: Temperature, Humidity
 	debug_outln_info_bool(F("DNMS: "), cfg::dnms_read);
-	debug_outln_info_bool(F("SHT5X: "), cfg::sen5x_read);			// SEN5X: Temperature, Humidity, CO2 as NOx
+	debug_outln_info_bool(F("SHT5X: "), cfg::IsSen5x_read());		// SEN5X: Temperature, Humidity, CO2 as NOx
 	debug_outln_info(FPSTR(DBG_TXT_SEP));
 	debug_outln_info_bool(F("SensorCommunity: "), cfg::send2dusti);
 	debug_outln_info_bool(F("Madavi: "), cfg::send2madavi);
@@ -4705,7 +4709,7 @@ static void sendmqtt(const String &data)
 
 	if ( !cfg::has_s7000 && !mqtt_client.connected())
 	{// after x time MQTT connection will be lost wifi connection.... but why ????
-		setup_mqtt_broker( cfg::mqtt_server, cfg::mqtt_port);
+		setup_mqtt_broker( cfg::mqtt_server, cfg::mqtt_port, cfg::mqtt_user, cfg::mqtt_pwd, cfg::mqtt_topic);
 	}
 
 	if ( cfg::has_s7000 || mqtt_client.connected())
@@ -4939,7 +4943,7 @@ static bool IsSensorSendDataType(String key)
 		index = 3;
 	else if (key.startsWith(F("N10")))
 		index = 4;
-	else if (key.startsWith(F("TPS")))
+	else if (key.startsWith(F("TS")))
 		index = 5;
 	else if (key.startsWith(F("NOX")))
 		index = 6;
@@ -6308,22 +6312,9 @@ static void fetchSensorSEN5X(String &s)
 	RESERVE_STRING(result_SEN5X, 10);
 	result_SEN5X = F("SEN55_");
 
-	// if (memcmp(SEN5X_type, SENSOR_SEN50, 6) == 0)
-	// {
-	// 	//result_SEN5X = F("SEN50_");
-	// 	debug_outln_verbose(FPSTR(DBG_TXT_START_READING), FPSTR(SENSORS_SEN50));
-	// }
-
-	// if (memcmp(SEN5X_type, SENSOR_SEN54, 6) == 0)
-	// {
-	// 	//result_SEN5X = F("SEN54_");
-	// 	debug_outln_verbose(FPSTR(DBG_TXT_START_READING), FPSTR(SENSORS_SEN54));
-	// }
-
-	if (memcmp(SEN5X_type, SENSOR_SEN55, 6) == 0)
+	//if (memcmp(SEN5X_type, SENSOR_SEN55, 6) == 0)
 	{
-		//result_SEN5X = F("SEN55_");
-		debug_outln_verbose(FPSTR(DBG_TXT_START_READING), FPSTR(SENSORS_SEN55));
+		debug_outln_verbose(FPSTR(DBG_TXT_START_READING), FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read]).c_str()));
 	}
 
 	last_value_SEN5X_P0 = value_SEN5X_P0 / SEN5X_measurement_count;
@@ -6349,8 +6340,8 @@ static void fetchSensorSEN5X(String &s)
 	add_Value2Json(s, FPSTR((result_SEN5X + F("N4")).c_str()),  F("NC4.0: "), last_value_SEN5X_N4);
 	add_Value2Json(s, FPSTR((result_SEN5X + F("N10")).c_str()), F("NC10: "),  last_value_SEN5X_N10);
 
-	debug_outln_info( FPSTR((result_SEN5X + " read counter: ").c_str()), String(SEN5X_read_counter));
-	debug_outln_info( FPSTR((result_SEN5X + " read error counter: ").c_str()), String(SEN5X_read_error_counter));
+	debug_outln_info( FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read] + F(" read counter: ")).c_str()), String(SEN5X_read_counter));
+	debug_outln_info( FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read] + F(" read error counter: ")).c_str()), String(SEN5X_read_error_counter));
 
 	SEN5X_read_counter = 0;
 	SEN5X_read_error_counter = 0;
@@ -6360,19 +6351,9 @@ static void fetchSensorSEN5X(String &s)
 
 	debug_outln_info(FPSTR(DBG_TXT_SEP));
 
-	// if (memcmp(SEN5X_type, SENSOR_SEN50, 6) == 0)
-	// {
-	// 	debug_outln_verbose(FPSTR(DBG_TXT_END_READING), FPSTR(SENSORS_SEN50));
-	// }
-
-	// if (memcmp(SEN5X_type, SENSOR_SEN54, 6) == 0)
-	// {
-	// 	debug_outln_verbose(FPSTR(DBG_TXT_END_READING), FPSTR(SENSORS_SEN54));
-	// }
-
-	if (memcmp(SEN5X_type, SENSOR_SEN55, 6) == 0)
+	//if (memcmp(SEN5X_type, SENSOR_SEN55, 6) == 0)
 	{
-		debug_outln_verbose(FPSTR(DBG_TXT_END_READING), FPSTR(SENSORS_SEN55));
+		debug_outln_verbose(FPSTR(DBG_TXT_END_READING), FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read]).c_str()));
 	}
 }
 
@@ -6382,39 +6363,24 @@ static void fetchSensorSEN5X(String &s)
 	fetchSensorSEN5X() => set last_value_SEN5X_T / last_value_SEN5X_H and last_value_SEN5X_NOX value.
 
 	13-03-2024:
-	sensor community server can't handle NOx ID, (server response code = 400)
+	sensor community server can't handle NOx, VOC, (server response code = 400)
 
 */
 static void fetchSensorSEN5X_THN(String &s)
 {
-	if (memcmp(SEN5X_type, SENSOR_SEN55, 6) == 0 /*|| memcmp(SEN5X_type, SENSOR_SEN54, 6) == 0*/ )
-	{
-		last_value_SEN5X_T = value_SEN5X_T / SEN5X_measurement_count;
-		last_value_SEN5X_H = value_SEN5X_H / SEN5X_measurement_count;
-		last_value_SEN5X_NOX = value_SEN5X_NOX / SEN5X_measurement_count;
-		last_value_SEN5X_VOC = value_SEN5X_VOC / SEN5X_measurement_count;
+	last_value_SEN5X_T = value_SEN5X_T / SEN5X_measurement_count;
+	last_value_SEN5X_H = value_SEN5X_H / SEN5X_measurement_count;
+	last_value_SEN5X_NOX = value_SEN5X_NOX / SEN5X_measurement_count;
+	last_value_SEN5X_VOC = value_SEN5X_VOC / SEN5X_measurement_count;
 
-		//String result_SEN5X((char*)0);
-		//result_SEN5X.reserve(10);
-		// same as:
-		//RESERVE_STRING(result_SEN5X, 10);
-		//result_SEN5X = F("SEN5X_");
-		String result_SEN5X = F("SEN5X_");
+	String result_SEN5X = F("SEN5X_");
 
-		debug_outln_verbose(FPSTR(DBG_TXT_START_READING), result_SEN5X);
+	debug_outln_verbose(FPSTR(DBG_TXT_START_READING), SENSIRION::SENSIRION_NAME[cfg::sen5x_read].c_str());
 
-		add_Value2Json(s, FPSTR((result_SEN5X + F("temperature")).c_str()), FPSTR(DBG_TXT_TEMPERATURE), last_value_SEN5X_T);
-		add_Value2Json(s, FPSTR((result_SEN5X + F("humidity")).c_str()),    FPSTR(DBG_TXT_HUMIDITY),    last_value_SEN5X_H);
+	add_Value2Json(s, FPSTR((result_SEN5X + F("temperature")).c_str()), FPSTR(DBG_TXT_TEMPERATURE), last_value_SEN5X_T);
+	add_Value2Json(s, FPSTR((result_SEN5X + F("humidity")).c_str()), FPSTR(DBG_TXT_HUMIDITY), last_value_SEN5X_H);
 
-
-	// sensor community server can't handle this ID, (server response code = 400)
-	// if (memcmp(cfg::sen5x_sym_pm, SENSOR_SEN55, 6) == 0)
-	// {
-	// 	add_Value2Json(s, FPSTR((result_SEN5X + F("VOC")).c_str()), F("VOC: "), last_value_SEN5X_VOC);
-	// }
-
-		debug_outln_verbose(FPSTR(DBG_TXT_END_READING), result_SEN5X);
-	}
+	debug_outln_verbose(FPSTR(DBG_TXT_END_READING), SENSIRION::SENSIRION_NAME[cfg::sen5x_read].c_str());
 
 	value_SEN5X_H = value_SEN5X_T = value_SEN5X_NOX = value_SEN5X_VOC = 0.0;
 	SEN5X_measurement_count = 0;
@@ -6727,23 +6693,25 @@ static void GetSen5XSensorData()
 		{
 			if (!cfg::sen5x_on)
 			{
-                debug_outln_verbose(F("SEN5X STOP Reading Measurement."));
-				sen5x.stopMeasurement();
+				debug_outln_verbose(FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read] + F(" STOP Measurement.")).c_str()), emptyString);
 
-                if (cfg::debug > DEBUG_MAX_INFO)
-                {
-                    digitalWrite(LED_BUILTIN_AUX, HIGH);            // Set extra blue LED Off.
-                }
-            }
+				m_sensirionSensor->stopMeasurement();
 
-				is_SEN5X_running = false;
+				if (cfg::debug > DEBUG_MAX_INFO)
+				{
+					digitalWrite(LED_BUILTIN_AUX, HIGH); // Set extra blue LED Off.
+				}
+			}
+
+			is_SEN5X_running = false;
 		}
 	}
 	else if (is_SEN5X_running && (msSince(starttime) - SEN5X_read_timer) > SEN5X_WAITING_AFTER_LAST_READ)
 	{
-		debug_outln_verbose(FPSTR(DBG_TXT_START_READING), FPSTR(SENSORS_SEN55));
+		debug_outln_verbose(FPSTR(DBG_TXT_START_READING), FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read]).c_str()));
 		debug_outln_verbose(FPSTR(DBG_TXT_SEP));
-		debug_outln_verbose(F("SEN5X START sensor readings. Time: "), String((msSince(starttime) - (SEN5X_read_timer + (SEN5X_WAITING_AFTER_LAST_READ - SAMPLETIME_SEN5X_MS)))) + F(" msec.") );
+		debug_outln_verbose(FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read] + F(" START sensor readings. time: ")).c_str()),
+							String((msSince(starttime) - (SEN5X_read_timer + (SEN5X_WAITING_AFTER_LAST_READ - SAMPLETIME_SEN5X_MS)))) + F(" msec."));
 
 		uint16_t error;
 		char errorMessage[256];
@@ -6764,10 +6732,10 @@ static void GetSen5XSensorData()
 		float noxIndex;
 
 
-		error = sen5x.readMeasuredPmValues(massConcentrationPm1p0, massConcentrationPm2p5, massConcentrationPm4p0, massConcentrationPm10p0,
-										   numberConcentrationPm0p5, numberConcentrationPm1p0, numberConcentrationPm2p5, 
-										   numberConcentrationPm4p0, numberConcentrationPm10p0, 
-										   typicalParticleSize);
+		error = m_sensirionSensor->readMeasuredPmValues(massConcentrationPm1p0, massConcentrationPm2p5, massConcentrationPm4p0, massConcentrationPm10p0,
+														numberConcentrationPm0p5, numberConcentrationPm1p0, numberConcentrationPm2p5, 
+														numberConcentrationPm4p0, numberConcentrationPm10p0, 
+														typicalParticleSize);
 		SEN5X_read_counter++;
 
 		if (error)
@@ -6796,9 +6764,9 @@ static void GetSen5XSensorData()
             debug_outln_verbose(F("TPS: "), String(typicalParticleSize));
 		}
 
-		error = sen5x.readMeasuredValues(massConcentrationPm1p0, massConcentrationPm2p5, massConcentrationPm4p0, massConcentrationPm10p0,
-										 ambientHumidity, ambientTemperature, 
-										 vocIndex, noxIndex);
+		error = m_sensirionSensor->readMeasuredValues(massConcentrationPm1p0, massConcentrationPm2p5, massConcentrationPm4p0, massConcentrationPm10p0,
+													  ambientHumidity, ambientTemperature, 
+													  vocIndex, noxIndex);
 
 		if (error)
 		{
@@ -6826,7 +6794,7 @@ static void GetSen5XSensorData()
 		SEN5X_read_timer = msSince(starttime + (SEN5X_WAITING_AFTER_LAST_READ - SAMPLETIME_SEN5X_MS));
 		
 		debug_outln_verbose(FPSTR(DBG_TXT_SEP));
-		debug_outln_verbose(FPSTR(DBG_TXT_END_READING), FPSTR(SENSORS_SEN55));
+		debug_outln_verbose(FPSTR(DBG_TXT_END_READING), FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read]).c_str()));
 	}
 	else
 	{
@@ -6834,14 +6802,15 @@ static void GetSen5XSensorData()
 		{
 			if (!cfg::sen5x_on)
 			{
-				debug_outln_verbose(F("SEN5X START Reading Measurement. Time: "), String(msSince(starttime)));
-				sen5x.startMeasurement();
+				debug_outln_verbose(FPSTR((SENSIRION::SENSIRION_NAME[cfg::sen5x_read] + F(" START Measurement.")).c_str()), emptyString); // String(msSince(starttime));
+				
+				m_sensirionSensor->startMeasurement();
 
-                if (cfg::debug > DEBUG_MAX_INFO)
-                {
-                    digitalWrite(LED_BUILTIN_AUX, LOW);                 // Set extra blue LED On.
-                }
-            }
+				if (cfg::debug > DEBUG_MAX_INFO)
+				{
+					digitalWrite(LED_BUILTIN_AUX, LOW); // Set extra blue LED On.
+				}
+			}
 
 			SEN5X_read_timer = msSince(starttime);
 			is_SEN5X_running = true;
@@ -7481,31 +7450,12 @@ static void display_values()
 		nc050_value = last_value_IPS_N5;
 	}
 
-	if (cfg::sen5x_read)
+	if (cfg::IsSen5x_read())
 	{
-		// if (memcmp(SEN5X_type, SENSOR_SEN50, 6) == 0)
-		// {
-		// 	pm01_sensor = FPSTR(SENSORS_SEN50);
-		// 	pm10_sensor = FPSTR(SENSORS_SEN50);
-		// 	pm25_sensor = FPSTR(SENSORS_SEN50);
-		// 	t_sensor = h_sensor = voc_sensor = FPSTR(SENSORS_SEN50);
-		// }
-
-		// if (memcmp(SEN5X_type, SENSOR_SEN54, 6) == 0)
-		// {
-		// 	pm01_sensor = FPSTR(SENSORS_SEN54);
-		// 	pm10_sensor = FPSTR(SENSORS_SEN54);
-		// 	pm25_sensor = FPSTR(SENSORS_SEN54);
-		// 	t_sensor = h_sensor = voc_sensor = FPSTR(SENSORS_SEN54);
-		// }
-
-		if (memcmp(SEN5X_type, SENSOR_SEN55, 6) == 0)
-		{
-			pm01_sensor = FPSTR(SENSORS_SEN55);
-			pm10_sensor = FPSTR(SENSORS_SEN55);
-			pm25_sensor = FPSTR(SENSORS_SEN55);
-			t_sensor = h_sensor = voc_sensor = nox_sensor = FPSTR(SENSORS_SEN55);
-		}
+		pm01_sensor = FPSTR(SEN5X_type);
+		pm10_sensor = FPSTR(SEN5X_type);
+		pm25_sensor = FPSTR(SEN5X_type);
+		t_sensor = h_sensor = voc_sensor = nox_sensor = FPSTR(SEN5X_type);
 
 		pm01_value = last_value_SEN5X_P0;
 		pm25_value = last_value_SEN5X_P2;
@@ -7620,7 +7570,7 @@ static void display_values()
 		screens[screen_count++] = 11; // A VOIR POUR AJOUTER DES ÈCRANS
 	}
 
-	if (cfg::sen5x_read)
+	if (cfg::IsSen5x_read())
 	{
 		screens[screen_count++] = 12;
 		screens[screen_count++] = 13;
@@ -7797,22 +7747,12 @@ static void display_values()
 			break;
 
 		case 13:
-			display_header = F("Sensirion SEN5X");
+			display_header = F("Sensirion ") + String(FPSTR(SEN5X_type));
 
-			// if (memcmp(SEN5X_type, SENSOR_SEN50, 6) == 0)
-			// {
-			// }
-			// else if (memcmp(SEN5X_type, SENSOR_SEN54, 6) == 0)
-			// {
-			// 	display_lines[0] = std::move(tmpl(F("Temp.: {v} °C"), check_display_value(t_value, -128, 1, 6)));
-			// 	display_lines[1] = std::move(tmpl(F("Humi: {v} %"), check_display_value(h_value, -1, 1, 6)));
-			// 	display_lines[2] = std::move(tmpl(F("VOC: {v} (index)"), check_display_value(voc_value, -1, 1, 6)));
-			// }
-			// else 
-			if (memcmp(SEN5X_type, SENSOR_SEN55, 6) == 0)
+			//if (memcmp(SEN5X_type, SENSOR_SEN55, 6) == 0)
 			{
-				// display_lines[0] = std::move(tmpl(F("Humi: {v} %"), check_display_value(h_value, -1, 1, 6)));
-				// display_lines[1] = std::move(tmpl(F(": {v} (index)"), check_display_value(voc_value, -1, 1, 6)));
+				// display_lines[0] = std::move(tmpl(F("Humi: {v} %"),    check_display_value(h_value, -1, 1, 6)));
+				// display_lines[1] = std::move(tmpl(F(": {v} (index)"),  check_display_value(voc_value, -1, 1, 6)));
 				// display_lines[2] = std::move(tmpl(F("NO2: {v} (ppm)"), check_display_value(nox_value, -1, 1, 6)));
 
 				display_lines[0] = std::move(tmpl(F("Temp.: {v} °C"), check_display_value(t_value, -128, 1, 6)));
@@ -8074,67 +8014,74 @@ static bool initBMX280(char addr)
 }
 
 /*****************************************************************
-   Init SEN5X Sensor
+   Init SEN5X/SEN65 Sensor
  *****************************************************************/
-static void initSEN5X()
+static void initSensirionSensor()
 {
-	debug_outln(F("Start to Initialize SEN5X sensor."), DEBUG_MIN_INFO);
+	debug_outln(F("Start to Initialize SensirionSensor."), DEBUG_MIN_INFO);
 
-    if (cfg::debug > DEBUG_MAX_INFO)
+	if (m_sensirionSensor > nullptr)
+	{ // after restart of ESP8266 the pointer is not nullptr, but the object is deleted. So we need to delete it first.
+		delete m_sensirionSensor; 		// Calls Derived's destructor, then Base's destructor to releases the allocated memory.
+		m_sensirionSensor = nullptr;
+	}
+
+	if (cfg::sen5x_read == SENSIRION_MODEL::SEN55)
+	{// SEN5X sensor (PM, RH & TMP, VOC, NOx)
+		m_sensirionSensor = new SensirionI2cSen5xAdapter();// Create an instance of the derived class and assign it to the interface pointer.
+	}
+	else if (cfg::sen5x_read == SENSIRION_MODEL::SEN65)
+	{// SEN65 sensor (PM, RH & T, VOC, NOx), (new: 9-7-2026)
+	 	m_sensirionSensor = new SensirionI2cSen65Adapter();
+	}
+
+	if (m_sensirionSensor == nullptr)
+	{
+		debug_outln_error(F("Sensirion Sensor initialization failed!"));
+		is_Sen5x_init_failed = true;
+		return;
+	}
+
+	if (cfg::debug > DEBUG_MAX_INFO)
     {
         pinMode(LED_BUILTIN_AUX, OUTPUT);           // GPIO16 => LED_BUILTIN_AUX
         digitalWrite(LED_BUILTIN_AUX, HIGH);        // Set extra blue LED Off.
     }
 
-    sen5x.begin(Wire);
+    m_sensirionSensor->begin(Wire);
 
 	uint16_t error;
 	char errorMessage[256];
 
-	error = sen5x.deviceReset();
+	error = m_sensirionSensor->deviceReset();
 	if (error)
 	{
-		Debug.print(F("SEN5X_DeviceReset() return Error: "));
+		Debug.print(m_sensirionSensor->getModelName() + F("_DeviceReset(), return Error -> "));
 		errorToString(error, errorMessage, 256);
 		Debug.println(errorMessage);
-		debug_outln_error(F("Check SEN5x sensor is NOT connected!"));
+		debug_outln_error( FPSTR( (m_sensirionSensor->getModelName() + F(" sensor is NOT connected!")).c_str() ));
 
 		is_Sen5x_init_failed = true;
 		return;
 	}
 
-#ifdef USE_PRODUCT_INFO
-	printModuleVersions();
-	printSerialNumber();
-#endif
+	// print the sensor module versions and serial number.
+	printSensirionSensorModuleVersions();
+	printSensirionSensorSerialNumber();
 
-    if (sen5x.setFanAutoCleaningInterval(SEN5X_AUTO_CLEANING_INTERVAL) != 0)
+    if (m_sensirionSensor->setFanAutoCleaningInterval(SEN5X_AUTO_CLEANING_INTERVAL) != 0)
 	{
 		debug_outln_error(F("setting of Auto Cleaning Intervall SEN5X failed!"));
 		is_Sen5x_init_failed = true;
 		return;
 	}
 
-    if (cfg::sen5x_on)
-    { // Warm start behavior as a value in the range from 0 (cold start, default value) to 65535 (warm start). (default value: 0)
-        sen5x.setWarmStartParameter(32767);
-    }
-    else
-    {// Start/Stop mode.
-        if (cfg::sending_intervall_ms < (READINGTIME_SEN5X_MS + SEN5X_WAITING_AFTER_LAST_READ))
-        {
-            cfg::sending_intervall_ms = (READINGTIME_SEN5X_MS + SEN5X_WAITING_AFTER_LAST_READ) * 2;
-        }
-    }
-
     // Adjust tempOffset to account for additional temperature offsets
     // exceeding the SEN5X module's self heating.
     String hlp_temp_correction = String(cfg::scd30_temp_correction);
     hlp_temp_correction.replace(',','.');
-    float tempOffset = hlp_temp_correction.toFloat();
-    error = sen5x.setTemperatureOffsetSimple(tempOffset);
-
-    //Debug.println( F("Raw temp_correction: ") + String(cfg::scd30_temp_correction) + F(" temp_correction:") + String(tempOffset,1));
+	float tempOffset = readCorrectionOffset(hlp_temp_correction.c_str());		// hlp_temp_correction.toFloat();
+    error = m_sensirionSensor->setTemperatureOffsetSimple(tempOffset);
 
     if (error) 
 	{
@@ -8146,10 +8093,10 @@ static void initSEN5X()
 	{
         Debug.print(F("Temperature Offset = "));
         Debug.print(String(tempOffset,1));
-        Debug.println(F(" °C. (SEN54/SEN55 only)"));
+        Debug.println(F(" °C. (SEN55/SEN65)"));
     }
 
-	error = sen5x.startMeasurement();
+	error = m_sensirionSensor->startMeasurement();
 
 	if (error)
 	{
@@ -8160,12 +8107,12 @@ static void initSEN5X()
 	}
 	else
 	{
-		debug_outln_info(F("Emulate SEN55 to Optional Api's:"));
+		debug_outln_info(F("Emulate ") + m_sensirionSensor->getModelName() + F(":"));
 		debug_outln_info(F("\tPM - "), FPSTR(cfg::sen5x_sym_pm));
 		debug_outln_info(F("\tTH - "), FPSTR(cfg::sen5x_sym_th));
 
-		debug_outln(F("SEN5X sensor active. Sensor Fan Cleaning and Warm-Up for the first Measurement."), DEBUG_MIN_INFO);
-		sen5x.startFanCleaning();
+		debug_outln( m_sensirionSensor->getModelName() + F(" sensor active. Sensor Fan Cleaning and Warm-Up for the first Measurement."), DEBUG_MIN_INFO);
+		m_sensirionSensor->startFanCleaning();
 		is_SEN5X_running = false;
 	}
 }
@@ -8396,10 +8343,10 @@ static void powerOnTestSensors()
 		is_IPS_running = false;
 	}
 
-	if (cfg::sen5x_read)
+	if (cfg::IsSen5x_read())
 	{
 		debug_outln_info(F("Read SEN5X..."));
-		initSEN5X();
+		initSensirionSensor();
 	}
 
 	if (cfg::sps30_read)
@@ -8565,7 +8512,7 @@ static void logEnabledAPIs()
 
 		if ( (*cfg::osem_senseboxid) && (*cfg::osem_alternate_host) )
 		{
-			debug_outln_info(F("\tAlternate Upload Host: "), String(cfg::osem_alternate_host));
+			debug_outln_info(F("\tOpenSenseMap: Alternate Upload Host: "), String(cfg::osem_alternate_host));
 		}
 	}
 
@@ -8576,7 +8523,9 @@ static void logEnabledAPIs()
 		debug_outln_info(F("\t\t- User: "), String(cfg::mqtt_user));
 //		debug_outln_info(F("\t\t- Pasword: "), String(cfg::mqtt_pwd));
 		debug_outln_info(F("\t\t- Topic: "), String(cfg::mqtt_topic));
+		debug_outln_info(F("\t\t- Token: "), String(cfg::mqtt_token));
 		debug_outln_info(F("\t\t- MQTT-client: "), String(mqtt_client_id));
+		if(cfg::has_s7000) debug_outln_info(F("\t\t- Mask: "), String(cfg::mqtt_mask));
 	}
 
 	if (cfg::auto_update)
@@ -8652,20 +8601,20 @@ static unsigned long sendDataToOptionalApis(const String &data)
 	unsigned long sum_send_time = 0;
 	RESERVE_STRING(data_sensemap, XLARGE_STR);
 
-	if (cfg::sen5x_read && (!is_Sen5x_init_failed))
+	if (cfg::IsSen5x_read() && (!is_Sen5x_init_failed))
 	{
 		data_sensemap = data;
 		data_sensemap.replace("SEN55", cfg::sen5x_sym_pm);	 	// replace PM Sensor Type Name.
 		data_sensemap.replace("SEN5X", cfg::sen5x_sym_th);		// replace temp/hummidity/NOx Sensor Type Name.
 
-		debug_outln_verbose(F("SEN5x: sendDataToOptionalApis data:\n"), data_sensemap);
+		debug_outln_verbose( FPSTR((F("Convert ") + SENSIRION::SENSIRION_NAME[cfg::sen5x_read] + F(" to sendDataToOptionalApis data:\n")).c_str()), data_sensemap);
 	}
 
 	if (cfg::send2madavi)
 	{
 		debug_outln_info(FPSTR(DBG_TXT_SENDING_TO), F("madavi: "));
 
-		if (cfg::sen5x_read && (!is_Sen5x_init_failed))
+		if (cfg::IsSen5x_read() && (!is_Sen5x_init_failed))
 		{
 			sum_send_time += sendData(LoggerMadavi, data_sensemap, 0, HOST_MADAVI, URL_MADAVI);
 		}
@@ -8681,7 +8630,7 @@ static unsigned long sendDataToOptionalApis(const String &data)
 
 		debug_outln_info(FPSTR(DBG_TXT_SENDING_TO), F("opensensemap: "));
 
-		if (cfg::sen5x_read && (!is_Sen5x_init_failed))
+		if (cfg::IsSen5x_read() && (!is_Sen5x_init_failed))
 		{ // OpenSenseMap
 			RESERVE_STRING(data_2_sensemap, LARGE_STR);
 			data_2_sensemap = data_sensemap;
@@ -8693,13 +8642,33 @@ static unsigned long sendDataToOptionalApis(const String &data)
 				sum_send_time += sendData(LoggerSensemap, data_2_sensemap, 0, HOST_SENSEMAP, sensemap_path.c_str());
 			}
 
-			if ( (*cfg::osem_senseboxid) && (*cfg::osem_alternate_host) && (*cfg::osem_device_api_key) )
+			if ((*cfg::osem_senseboxid) && (*cfg::osem_device_api_key) && (*cfg::osem_alternate_host))
 			{
+				data_2_sensemap.replace(cfg::sen5x_sym_pm, SENSOR_SEN55);	 	// replace PM Sensor Type Name to "SEN55".
+				data_2_sensemap.replace(cfg::sen5x_sym_th, SENSOR_SEN55);		// replace temp/hummidity/NOx Sensor Type Name to "SEN55".
+
+#ifdef TEST_OSEM_ALTERNATE_SERVER
+				if (memcmp(cfg::sen5x_sym_pm, SENSOR_SEN55, 6) == 0)
+				{// TEST TEST osem_alternate server database.
+					data_2_sensemap.remove(data_2_sensemap.length() - 2); // remove "]}"
+					data_2_sensemap += ',';
+
+					// Add TPS, NOx, VOC to data string.
+					add_Value2Json(data_2_sensemap, FPSTR((String(F(SENSOR_SEN55)) + F("_TS")).c_str()), String(last_value_SEN5X_TS));
+					add_Value2Json(data_2_sensemap, FPSTR((String(F(SENSOR_SEN55)) + F("_NOX")).c_str()), String(last_value_SEN5X_NOX));
+					add_Value2Json(data_2_sensemap, FPSTR((String(F(SENSOR_SEN55)) + F("_VOC")).c_str()), String(last_value_SEN5X_VOC));
+					// add_Value2Json(data_2_sensemap, FPSTR((String(F("SEN5X_")) + F("VOC")).c_str()), F("\nVOC: "), last_value_SEN5X_VOC);
+
+					data_2_sensemap.remove(data_2_sensemap.length() - 1); // remove ','
+					data_2_sensemap += "]}";							  // set JSON end chars.
+				}
+#endif
+
 				sensemap_path = tmpl(FPSTR(URL_SENSEMAP), cfg::osem_senseboxid);
 				sum_send_time += sendData(LoggerSensemap, data_2_sensemap, 0, cfg::osem_alternate_host, sensemap_path.c_str());
 			}
 
-			debug_outln_verbose(F("opensensemap data: "), data_2_sensemap);
+			debug_outln_verbose(F("opensensemap data:\n"), data_2_sensemap);
 		}
 		else
 		{
@@ -8723,7 +8692,7 @@ static unsigned long sendDataToOptionalApis(const String &data)
 	{ // for feinstaub program developt by chillibits.com
 		debug_outln_info(FPSTR(DBG_TXT_SENDING_TO), F("Server FeinStaube App: "));
 
-		if (cfg::sen5x_read && (!is_Sen5x_init_failed))
+		if (cfg::IsSen5x_read() && (!is_Sen5x_init_failed))
 		{
 			sum_send_time += sendData(LoggerFSapp, data_sensemap, 0, HOST_FSAPP, URL_FSAPP);
 		}
@@ -8744,7 +8713,7 @@ static unsigned long sendDataToOptionalApis(const String &data)
 		aircms_data += "&t=";
 		aircms_data += String(ts, DEC);
 		aircms_data += F("&airrohr=");
-		aircms_data += (cfg::sen5x_read && (!is_Sen5x_init_failed)) ? data_sensemap : data;
+		aircms_data += (cfg::IsSen5x_read() && (!is_Sen5x_init_failed)) ? data_sensemap : data;
 
 		String aircms_url(FPSTR(URL_AIRCMS));
 		aircms_url += hmac1(sha1Hex(token), aircms_data + token);
@@ -8757,7 +8726,7 @@ static unsigned long sendDataToOptionalApis(const String &data)
 		debug_outln_info(FPSTR(DBG_TXT_SENDING_TO), F("custom influx db: "));
 
 		RESERVE_STRING(data_4_influxdb, LARGE_STR);
-		create_influxdb_string_from_data(data_4_influxdb, (cfg::sen5x_read && (!is_Sen5x_init_failed)) ? data_sensemap : data);
+		create_influxdb_string_from_data(data_4_influxdb, (cfg::IsSen5x_read() && (!is_Sen5x_init_failed)) ? data_sensemap : data);
 
 		sum_send_time += sendData(LoggerInflux, data_4_influxdb, 0, cfg::host_influx, cfg::url_influx);
 	}
@@ -8769,7 +8738,7 @@ static unsigned long sendDataToOptionalApis(const String &data)
 		RESERVE_STRING(data_4_custom, LARGE_STR);
 		RESERVE_STRING(data_to_send, LARGE_STR);
 
-		data_to_send = (cfg::sen5x_read && (!is_Sen5x_init_failed)) ? data_sensemap : data;
+		data_to_send = (cfg::IsSen5x_read() && (!is_Sen5x_init_failed)) ? data_sensemap : data;
 		data_to_send.remove(0, 1);
 		
 		data_4_custom = F("{\"esp8266id\": \"");
@@ -8801,13 +8770,14 @@ static unsigned long sendDataToMQTTBroker(String &data)
 	{ // MQTT send process.
 		unsigned long  starttime_MQTT = millis();
 
-		debug_out(String(DBG_TXT_SENDING_TO) + String("mqtt:\n"), DEBUG_MAX_INFO);
+		debug_out(String(DBG_TXT_SENDING_TO) + String(F("mqtt:\n")), DEBUG_MAX_INFO);
 
 		RESERVE_STRING(data_sensemap, XLARGE_STR);
 		//data_sensemap.clear();
 		data_sensemap = data;
 
-		if (cfg::sen5x_read && !is_Sen5x_init_failed)
+#ifdef TEST_ToSkip_MQTTBroker		// moved to loop() function.
+		if (cfg::IsSen5x_read() && !is_Sen5x_init_failed)
 		{
 			String result_SEN5X = F("SEN5X_");
 
@@ -8816,7 +8786,7 @@ static unsigned long sendDataToMQTTBroker(String &data)
 				data_sensemap.remove(data_sensemap.length() - 2); // remove "]}"
 				data_sensemap += ',';
 
-				//add_Value2Json(data_sensemap, FPSTR((result_SEN5X + F("TPS")).c_str()), String(last_value_SEN5X_TS));
+				//add_Value2Json(data_sensemap, FPSTR((result_SEN5X + F("TS")).c_str()), String(last_value_SEN5X_TS));
 				add_Value2Json(data_sensemap, FPSTR((result_SEN5X + F("NOX")).c_str()), String(last_value_SEN5X_NOX));
 				add_Value2Json(data_sensemap, FPSTR((result_SEN5X + F("VOC")).c_str()), String(last_value_SEN5X_VOC));
 				//add_Value2Json(data_sensemap, FPSTR((String(F("SEN5X_")) + F("VOC")).c_str()), F("\nVOC: "), last_value_SEN5X_VOC);
@@ -8828,6 +8798,7 @@ static unsigned long sendDataToMQTTBroker(String &data)
 				data = data_sensemap;
 			}
 		}
+#endif
 
 		sendmqtt(data_sensemap);
 
@@ -9132,7 +9103,7 @@ void loop(void)
 		}
 	}
 
-	if (cfg::sen5x_read && (!is_Sen5x_init_failed))
+	if (cfg::IsSen5x_read() && (!is_Sen5x_init_failed))
 	{// get SEN5X sensor values.
 		GetSen5XSensorData();
 	}
@@ -9282,7 +9253,7 @@ void loop(void)
 			sum_send_time += sendSensorCommunity(result_IPS, IPS_API_PIN, FPSTR(SENSORS_IPS), "IPS_");
 		}
 
-		if (cfg::sen5x_read && (!is_Sen5x_init_failed))
+		if (cfg::IsSen5x_read() && (!is_Sen5x_init_failed))
 		{
 			int pin;
 			String result_SEN55, result_TH;
@@ -9313,6 +9284,12 @@ void loop(void)
 				pin = memcmp(cfg::sen5x_sym_th, SENSOR_SCD30, 6) == 0 ? SEN5X_SCD30_TH_API_PIN : SEN5X_SHT3X_TH_API_PIN;
 				sum_send_time += sendSensorCommunity(result_TH, pin, FPSTR(SENSORS_SEN5X_TH), "SEN55_");
 			}
+
+			// Add SEN55 field_ID to data string for sending to OptionalApis webserver's.
+			String result_SEN5X = F("SEN5X_");
+			add_Value2Json(data, FPSTR((result_SEN5X + F("NOX")).c_str()), String(last_value_SEN5X_NOX));
+			add_Value2Json(data, FPSTR((result_SEN5X + F("VOC")).c_str()), String(last_value_SEN5X_VOC));
+			add_Value2Json(data, FPSTR((String(SENSORS_SEN55) + F("_TS")).c_str()), String(last_value_SEN5X_TS));
 
 			result = emptyString;
 		}
@@ -9457,7 +9434,7 @@ void loop(void)
 		debug_outln_verbose(FPSTR(DBG_TXT_SEP));
 
 //#if defined(ESP8266)
-		// this is moved to send2mqtt() function.
+		// moved to send2mqtt() function.
 		// if (cfg::send2mqtt && mqtt_client.connected())
 		// {
 		// 	mqtt_client.loop();
@@ -9508,6 +9485,11 @@ void loop(void)
 		{
 			twoStageOTAUpdate();
 			last_update_attempt = act_milli;
+
+			if (cfg::sen5x_read == SENSIRION_MODEL::SEN65 && !is_Sen5x_init_failed)
+			{// once a day the fan is set to the maximum speed for 10 seconds and then automatically stopped.
+				m_sensirionSensor->startFanCleaning();	
+			}
 		}
 
 		// Resetting for next sampling.
