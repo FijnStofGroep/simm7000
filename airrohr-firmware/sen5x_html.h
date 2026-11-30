@@ -9,6 +9,31 @@
 #ifndef __sen5x_html_h
 #define __sen5x_html_h
 
+
+/*****************************************************************
+ * add html helper functions select sensor = SEN5X or SEN65 	 *
+ *****************************************************************/
+String form_select_SensorModel()
+{
+	String s_select1 = F(" selected='selected'");
+	String s1 = F("<tr>"
+				  "<b>"
+				  "<td>" INTL_SENSIRION_MODEL "</td>"
+				  //"<td>" "particulate matter " "</td>"
+				  "<td>"
+				  "<select id='sen5x_read' name='sen5x_read'>"
+				  "<option value='0'>NONE</option>"
+				  "<option value='1'>SEN55</option>"
+				  "<option value='2'>SEN65</option>"
+				  "</select>"
+				  "</td>"
+				  "</b>"
+				  "</tr>");
+
+	s1.replace("'" + String(cfg::sen5x_read) + "'>", "'" + String(cfg::sen5x_read) + "'" + s_select1 + ">");
+	return s1;
+}
+
 /*****************************************************************
  * add html helper functions SEN5X PMs, TS, NOx	(pin 1)	   		 *
  *****************************************************************/

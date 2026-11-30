@@ -69,7 +69,10 @@ enum NPM_WAITING_8
     NPM_REPLY_CHECKSUM_8 = 1
 } NPM_waiting_for_8;            // for temperature/humidity
 
-// NPM_WAITING_8 NPM_waiting_for_8;
+//NPM_WAITING_8    NPM_waiting_for_8;
+
+/// @brief : get NPM_HEATER_MODE enum name.
+String NPM_HEATER_MODE_NAME[NPM_HEATER_MODE::Count] = { "None", "Off", "On", "Auto", "Control" };
 
 #pragma endregion
 

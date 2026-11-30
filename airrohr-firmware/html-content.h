@@ -86,6 +86,7 @@ input[type=submit]:hover{background:#167908} \
 #sen5x_sym_pm{background:#055d52;color:#fff} \
 #sen5x_sym_th{background:#055d52;color:#fff} \
 #sen5x_pin{background:#055d52;color:#fff} \
+#sen5x_read{background:#055d52;color:#fff} \
 #sim_type{background:#055d52;color:#fff} \
 #mode_selection{background:#055d52;color:#fff} \
 #communication_type{background:#055d52;color:#fff} \
@@ -181,7 +182,7 @@ const char WEB_FEINSTAUB_APP[] PROGMEM = "<a target='_blank' href='https://chill
 const char WEB_OPENSENSEMAP[] PROGMEM = "<a target='_blank' href='https://opensensemap.org/about'>OpenSenseMap.org</a>";
 const char WEB_AIRCMS[] PROGMEM = "<a target='_blank' href='https://aircms.online/#/mission'>aircms.online</a>";
 const char WEB_MADAVI[] PROGMEM = "<a target='_blank' href='https://www.madavi.de/ok-lab-stuttgart/'>Madavi.de</a>";
-const char WEB_SENSORCOMMUNITY[] PROGMEM = "<a target='_blank' href='https://archive.sensor.community/00disclamer.md'>Sensor.Community</a>";
+const char WEB_SENSORCOMMUNITY[] PROGMEM = "<a target='_blank' href='https://sensor.community/en/docs/'>Sensor.Community</a>";
 const char WEB_HTTPS[] PROGMEM = "HTTPS";
 const char WEB_NBSP_NBSP_BRACE[] PROGMEM = "&nbsp;&nbsp;(";
 const char WEB_NBSP_NBSP[] PROGMEM = "&nbsp;&nbsp;-&nbsp;";

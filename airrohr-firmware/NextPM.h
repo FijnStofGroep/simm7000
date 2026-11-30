@@ -12,7 +12,7 @@
 #include <WString.h>
 #include <SoftwareSerial.h>
 
-#include "./intl.h" 			// define languages
+//#include "./intl.h" 			// define languages
 #include "./utils.h"
 #include "./defines.h"
 #include "./ext_def.h"
@@ -25,16 +25,26 @@
 enum class PmSensorCmd2;
 
 /// @brief 
-enum NPM_HEATER_MODE
+/// NextPM sensor
+/// Heater mode =>  NONE, OFF, ON, AUTO-REGULATED, HEATING_CONTROL
+namespace NPM_Heater
 {
-	NONE = 0,
-	OFF = 1,
-	ON = 2,
-	AUTO_REGULATED = 3,
-	HEATING_CONTROL = 4,		// if hum > 65%RH then Heater ON, hum < 60%RH Heater OFF.
-	
-	Count 						// always last => constant such as `Count` the number of enum entries. 
-};
+	enum heater_mode : uint8_t
+	{
+		NONE = 0,
+		OFF = 1,
+		ON = 2,
+		AUTO_REGULATED = 3,
+		HEATING_CONTROL = 4,		// if hum > 65% then Heater "ON" else < 60% Heater "OFF".
+
+		Count						// always last => constant such as `Count` the number of enum entries. 
+	};
+}
+
+typedef NPM_Heater::heater_mode		NPM_HEATER_MODE;
+
+/// @brief : get NPM_HEATER_MODE enum name.
+extern String NPM_HEATER_MODE_NAME[NPM_HEATER_MODE::Count];
 
 //--------------------------------------------------------------------------------------------------------
 //extern definitions.

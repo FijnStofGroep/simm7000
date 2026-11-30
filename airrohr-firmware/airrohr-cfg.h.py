@@ -24,7 +24,7 @@ Bool		npm_read
 Bool        npm_fulltime
 UInt        npm_heater_mode 
 Bool		ips_read
-Bool		sen5x_read
+UInt		sen5x_read
 Bool		sen5x_on
 String		sen5x_sym_pm
 String		sen5x_sym_th
@@ -104,20 +104,23 @@ Bool        has_morewifi
 
 with open("airrohr-cfg.h", "w") as h:
     print("""
-
+//
 // This file is generated, please do not edit.
 // Change airrohr-cfg.h.py instead.
 // update: 29 juli 2023
 // add Bool Fix IP
-// update: 28 December 2023
+//
 // add more settings
 //
 // run python airrohr-cfg.h.py
 //
+// Update: 23 November 2026
+//
 
 #ifndef __airrohr_cfg_h
 #define __airrohr_cfg_h
-          
+
+// ConfigEntryType is used to describe the type of a configuration entry
 enum ConfigEntryType : unsigned short {
 	Config_Type_Bool,
 	Config_Type_UInt,
@@ -126,6 +129,8 @@ enum ConfigEntryType : unsigned short {
 	Config_Type_Password
 };
 
+// ConfigShapeEntry is used to describe the configuration shape of the device type 
+// and the configuration entries it supports.
 struct ConfigShapeEntry {
 	enum ConfigEntryType cfg_type;
 	unsigned short cfg_len;
@@ -141,6 +146,7 @@ struct ConfigShapeEntry {
 	const __FlashStringHelper* cfg_key() const { return FPSTR(_cfg_key); }
 };
 
+// enum ConfigShapeId is used to define the configuration shape of the device.
 enum ConfigShapeId {""", file=h )
 
     for cfgentry in configshape_in.strip().split('\n'):
@@ -169,3 +175,4 @@ enum ConfigShapeId {""", file=h )
     print("};", file=h)
 
     print("\n#endif\n", file=h)
+
