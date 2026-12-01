@@ -8644,8 +8644,8 @@ static unsigned long sendDataToOptionalApis(const String &data)
 
 			if ((*cfg::osem_senseboxid) && (*cfg::osem_device_api_key) && (*cfg::osem_alternate_host))
 			{
-				data_2_sensemap.replace(cfg::sen5x_sym_pm, SENSOR_SEN55);	 	// replace PM Sensor Type Name to "SEN55".
-				data_2_sensemap.replace(cfg::sen5x_sym_th, SENSOR_SEN55);		// replace temp/hummidity/NOx Sensor Type Name to "SEN55".
+				if (memcmp(cfg::sen5x_sym_pm, SENSOR_SEN55, 6) != 0) data_2_sensemap.replace(cfg::sen5x_sym_pm, SENSOR_SEN55);	 	// replace PM Sensor Type Name to "SEN55".
+				if (memcmp(cfg::sen5x_sym_th, SENSOR_SEN55, 6) != 0) data_2_sensemap.replace(cfg::sen5x_sym_th, SENSOR_SEN55);		// replace temp/hummidity/NOx Sensor Type Name to "SEN55".
 
 #ifdef TEST_OSEM_ALTERNATE_SERVER
 				if (memcmp(cfg::sen5x_sym_pm, SENSOR_SEN55, 6) == 0)
