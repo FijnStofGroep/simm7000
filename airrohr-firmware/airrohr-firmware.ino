@@ -162,10 +162,10 @@
  * PROGRAM: [=======   ]  65.7% (used 686393 bytes from 1044464 bytes)  *
  *                                                                      *
  * latest build 2026-11-28											    *
- * PLATFORM: Espressif 8266 (3.0.1) > NodeMCU 1.0 (ESP-12E Module)		*
+ * PLATFORM: Espressif 8266 (3.2.0) > NodeMCU 1.0 (ESP-12E Module)		*
  * HARDWARE: ESP8266 160MHz, 80KB RAM, 4MB Flash						*
- * RAM:     [=====     ]  47.3% (used 38764 bytes from 81920 bytes)		*
- * PROGRAM: [======    ]  67.4% (used 703517 bytes from 1044464 bytes)	*
+ * RAM:     [=====     ]  47.4% (used 38796 bytes from 81920 bytes)		*
+ * PROGRAM: [======    ]  67.2% (used 701733 bytes from 1044464 bytes)	*
  ************************************************************************/
 
 // VS: Convert Arduino file to C++ manually.
@@ -458,8 +458,8 @@ namespace cfg
 
 //*************************************************************************************************************************************************
 
-#define JSON_BUFFER_SIZE 3500					// 2300 -> 3500	=> increase: 11-11-2023
-#define JSON_BUFFER_SIZE_SIMM7000 500			// Simm70xx module settings.
+#define JSON_BUFFER_SIZE 5000					// 3500 -> 5000	=> increase: 11-11-2026
+#define JSON_BUFFER_SIZE_SIMM7000 1000			// Simm70xx module settings.
 
 ESP8266WiFiMulti wifiMulti;
 
